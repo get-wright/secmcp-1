@@ -1,21 +1,16 @@
 """
-Security tools module
+Security Assessment Framework
 """
 
-from .crtsh_tool import CrtShTool
-from .security_tools import (
-    WhoisTool,
-    DNSEnumerationTool,
-    SecurityHeadersTool,
-    SubdomainTakeoverTool,
-    get_custom_security_tools
-)
+# Main entry points
+from .main import main
+from .crews.security_crew import SecurityCrew, SecurityCrewBuilder
+from .config.settings import get_config, validate_configuration
 
 __all__ = [
-    'CrtShTool',
-    'WhoisTool',
-    'DNSEnumerationTool', 
-    'SecurityHeadersTool',
-    'SubdomainTakeoverTool',
-    'get_custom_security_tools'
+    'main',
+    'SecurityCrew', 
+    'SecurityCrewBuilder',
+    'get_config',
+    'validate_configuration'
 ]
