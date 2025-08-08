@@ -5,13 +5,12 @@ from pathlib import Path
 from datetime import datetime
 
 from crewai import Crew, Process
-from crewai.tools import MCPServerAdapter
-from mcp import StdioServerParameters
 
 from ..agents import ReconnaissanceAgents, VulnerabilityAgents
 from ..tasks import ReconnaissanceTasks, AnalysisTasks
 from ..tools.security_tools import get_custom_security_tools
-from ..config.settings import EXTERNAL_ATTACKER_PATH, NUCLEI_MCP_PATH, RESULTS_DIR
+from ..tools.mcp_client import get_mcp_tools, test_mcp_connectivity
+from ..config.settings import EXTERNAL_ATTACKER_PATH, NUCLEI_MCP_PATH, RESULTS_DIR, MCP_SERVERS
 
 logger = logging.getLogger(__name__)
 
@@ -47,49 +46,40 @@ class SecurityCrew:
         self.recon_tools = []
         self.analysis_tools = []
         
-        # Initialize MCP adapters if enabled
-        self.external_attacker_adapter = None
-        self.nuclei_adapter = None
-        
         logger.info(f"Initialized SecurityCrew for {domain} - Type: {scan_type}, Priority: {priority}")
     
     def _setup_mcp_servers(self):
         """
-        Set up MCP server connections
+        Set up MCP server connections using HTTP endpoints
         """
         if not self.enable_mcp:
             logger.info("MCP servers disabled, using only custom tools")
             return
         
         try:
-            # Configure ExternalAttacker MCP
-            if EXTERNAL_ATTACKER_PATH and os.path.exists(EXTERNAL_ATTACKER_PATH):
-                external_attacker_params = StdioServerParameters(
-                    command="python",
-                    args=[EXTERNAL_ATTACKER_PATH],
-                    env=os.environ.copy()
-                )
-                self.external_attacker_adapter = MCPServerAdapter(external_attacker_params)
-                self.external_attacker_adapter.start()
-                logger.info("ExternalAttacker MCP server connected")
-            else:
-                logger.warning(f"ExternalAttacker MCP not found at {EXTERNAL_ATTACKER_PATH}")
+            # Test connectivity to MCP servers
+            connectivity_results = test_mcp_connectivity()
             
-            # Configure Nuclei MCP
-            if NUCLEI_MCP_PATH and os.path.exists(NUCLEI_MCP_PATH):
-                nuclei_params = StdioServerParameters(
-                    command="go",
-                    args=["run", NUCLEI_MCP_PATH],
-                    env=os.environ.copy()
-                )
-                self.nuclei_adapter = MCPServerAdapter(nuclei_params)
-                self.nuclei_adapter.start()
-                logger.info("Nuclei MCP server connected")
+            for server_name, result in connectivity_results.items():
+                if result.get("status") == "connected":
+                    logger.info(f"✓ MCP server '{server_name}' is connected at {result.get('url')}")
+                elif result.get("status") == "disabled":
+                    logger.info(f"⚠ MCP server '{server_name}' is disabled")
+                else:
+                    logger.warning(f"✗ MCP server '{server_name}' is not available: {result.get('error', 'Unknown error')}")
+            
+            # Check if any servers are connected
+            connected_servers = [name for name, result in connectivity_results.items() 
+                               if result.get("status") == "connected"]
+            
+            if not connected_servers:
+                logger.warning("No MCP servers are available, falling back to custom tools only")
+                self.enable_mcp = False
             else:
-                logger.warning(f"Nuclei MCP not found at {NUCLEI_MCP_PATH}")
+                logger.info(f"Using MCP servers: {', '.join(connected_servers)}")
                 
         except Exception as e:
-            logger.error(f"Error setting up MCP servers: {e}")
+            logger.error(f"Error testing MCP server connectivity: {e}")
             self.enable_mcp = False
     
     def _setup_tools(self):
@@ -99,27 +89,24 @@ class SecurityCrew:
         # Add custom security tools
         custom_tools = get_custom_security_tools()
         self.recon_tools.extend(custom_tools)
+        logger.info(f"Added {len(custom_tools)} custom security tools")
         
         # Add MCP tools if available
-        if self.external_attacker_adapter:
+        if self.enable_mcp:
             try:
-                mcp_tools = self.external_attacker_adapter.tools
-                self.recon_tools.extend(mcp_tools)
-                logger.info(f"Added {len(mcp_tools)} tools from ExternalAttacker MCP")
+                mcp_tools = get_mcp_tools()
+                self.analysis_tools.extend(mcp_tools)
+                logger.info(f"Added {len(mcp_tools)} MCP tools")
             except Exception as e:
-                logger.error(f"Error adding ExternalAttacker tools: {e}")
+                logger.error(f"Error adding MCP tools: {e}")
+                self.enable_mcp = False
         
-        if self.nuclei_adapter:
-            try:
-                nuclei_tools = self.nuclei_adapter.tools
-                self.analysis_tools.extend(nuclei_tools)
-                logger.info(f"Added {len(nuclei_tools)} tools from Nuclei MCP")
-            except Exception as e:
-                logger.error(f"Error adding Nuclei tools: {e}")
-        
-        # Fallback: ensure analysis tools have at least custom tools if MCP fails
+        # Ensure analysis tools have at least custom tools if MCP fails
         if not self.analysis_tools:
             self.analysis_tools = custom_tools.copy()
+            logger.info("Using custom tools for analysis (MCP tools not available)")
+        
+        logger.info(f"Total tools available - Recon: {len(self.recon_tools)}, Analysis: {len(self.analysis_tools)}")
     
     def _create_agents(self) -> Dict[str, Any]:
         """
@@ -290,13 +277,8 @@ class SecurityCrew:
         Clean up resources
         """
         try:
-            if self.external_attacker_adapter and self.external_attacker_adapter.is_connected:
-                self.external_attacker_adapter.stop()
-                logger.info("Stopped ExternalAttacker MCP server")
-            
-            if self.nuclei_adapter and self.nuclei_adapter.is_connected:
-                self.nuclei_adapter.stop()
-                logger.info("Stopped Nuclei MCP server")
+            # No specific cleanup needed for HTTP-based MCP connections
+            logger.info("Cleanup completed")
         except Exception as e:
             logger.error(f"Error during cleanup: {e}")
 

@@ -23,6 +23,24 @@ CACHE_DIR.mkdir(exist_ok=True, parents=True)
 EXTERNAL_ATTACKER_PATH = os.getenv("EXTERNAL_ATTACKER_PATH")
 NUCLEI_MCP_PATH = os.getenv("NUCLEI_MCP_PATH")
 
+# MCP Server endpoints
+MCP_SERVERS = {
+    "external_attacker": {
+        "url": "http://localhost:1445",
+        "name": "ExternalAttacker-MCP",
+        "description": "External attack tools and reconnaissance capabilities",
+        "enabled": True,
+        "timeout": 30
+    },
+    "nuclei": {
+        "url": "http://localhost:3000", 
+        "name": "Nuclei-MCP",
+        "description": "Nuclei vulnerability scanner integration",
+        "enabled": True,
+        "timeout": 60
+    }
+}
+
 # ==================== API CONFIGURATION ====================
 # LLM API Keys
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
@@ -190,9 +208,23 @@ def validate_configuration():
     if not any([OPENAI_API_KEY, ANTHROPIC_API_KEY, GROQ_API_KEY]):
         errors.append("No LLM API key found. Please set OPENAI_API_KEY, ANTHROPIC_API_KEY, or GROQ_API_KEY")
     
-    # Check MCP server paths if MCP is enabled
-    if not EXTERNAL_ATTACKER_PATH and not NUCLEI_MCP_PATH:
-        print("Warning: No MCP server paths configured. MCP features will be disabled.")
+    # Check MCP server availability
+    if MCP_SERVERS:
+        import requests
+        for server_name, config in MCP_SERVERS.items():
+            if config.get("enabled", True):
+                try:
+                    response = requests.get(config["url"], timeout=5)
+                    if response.status_code == 200:
+                        print(f"✓ MCP server '{server_name}' is accessible at {config['url']}")
+                    else:
+                        print(f"⚠ MCP server '{server_name}' returned status {response.status_code}")
+                except Exception as e:
+                    print(f"⚠ MCP server '{server_name}' at {config['url']} not accessible: {e}")
+    
+    # Check if MCP server paths are configured (for legacy support)
+    if not EXTERNAL_ATTACKER_PATH and not NUCLEI_MCP_PATH and not MCP_SERVERS:
+        print("Warning: No MCP server configuration found. MCP features will be disabled.")
     
     # Check if results directory is writable
     try:
@@ -221,6 +253,14 @@ def get_config() -> Dict[str, Any]:
             "mcp_servers": {
                 "external_attacker": EXTERNAL_ATTACKER_PATH,
                 "nuclei": NUCLEI_MCP_PATH
+            }
+        },
+        "mcp": {
+            "servers": MCP_SERVERS,
+            "security": {
+                "allow_system_access": MCP_ALLOW_SYSTEM_ACCESS,
+                "timeout": MCP_TIMEOUT,
+                "max_retries": MCP_MAX_RETRIES
             }
         },
         "llm": get_llm_config(),

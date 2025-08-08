@@ -292,10 +292,23 @@ def get_custom_security_tools():
     """
     Returns a list of all custom security tool instances
     """
-    return [
+    custom_tools = [
         CrtShTool(),
         WhoisTool(),
         DNSEnumerationTool(),
         SecurityHeadersTool(),
         SubdomainTakeoverTool()
     ]
+    
+    # Add MCP tools if available
+    try:
+        from .mcp_client import get_mcp_tools
+        mcp_tools = get_mcp_tools()
+        custom_tools.extend(mcp_tools)
+        logger.info(f"Added {len(mcp_tools)} MCP tools")
+    except ImportError as e:
+        logger.warning(f"MCP tools not available: {e}")
+    except Exception as e:
+        logger.error(f"Error loading MCP tools: {e}")
+    
+    return custom_tools
